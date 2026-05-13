@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# llm.cmake launcher — runs `cmake -P cmake/llm.cmake` and strips the
+# "[NOTICE] " / "[STATUS] " prefixes so the output looks like a real LLM CLI.
+#
+# Usage:
+#   ./llm "The Eiffel Tower is in" [steps]
+#   STEPS=10 ./llm "Once upon a time"
+#   LLM_QUIET=OFF ./llm "..."     # verbose debug mode
+#   BUILD_ROOT=build_real ./llm "..."
+#   CMAKE=/path/to/cmake ./llm "..."   # use a specific cmake binary
+set -euo pipefail
+
+BUILD_ROOT="${BUILD_ROOT:-build_real}"
+PROMPT="${1:-The Eiffel Tower is in}"
+STEPS="${2:-${STEPS:-10}}"
+LLM_QUIET_ARG="${LLM_QUIET:-ON}"
+CMAKE="${CMAKE:-cmake}"
+
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+
+for f in "${ROOT}/${BUILD_ROOT}/weights/weights.bin" \
+         "${ROOT}/${BUILD_ROOT}/weights/meta.cmake" \
+         "${ROOT}/${BUILD_ROOT}/lut.cmake" \
+         "${ROOT}/${BUILD_ROOT}/embedding.bin" \
+         "${ROOT}/${BUILD_ROOT}/embedding.cmake"; do
+    if [[ ! -s "$f" ]]; then
+        echo "missing $f" >&2
+        echo "run: ./setup" >&2
+        exit 1
+    fi
+done
+
+if ! command -v "${CMAKE}" >/dev/null; then
+    echo "cmake binary '${CMAKE}' not found (set CMAKE=... to override)" >&2
+    exit 1
+fi
+
+"${CMAKE}" -DBUILD_ROOT="${BUILD_ROOT}" \
+           -DPROMPT="${PROMPT}" \
+           -DSTEPS="${STEPS}" \
+           -DLLM_QUIET="${LLM_QUIET_ARG}" \
+           -P "${ROOT}/cmake/llm.cmake" 2>&1 \
+    | sed -u -E 's/^-- //; s/^\[(NOTICE|STATUS)\] ?//'

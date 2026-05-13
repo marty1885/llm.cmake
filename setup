@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# llm.cmake setup — download the GGUF and bake everything needed to run.
+#
+# Idempotent: each stage skips if its output already exists. Re-run anytime;
+# pass --force to redo from scratch.
+#
+# Stages:
+#   1. download  weights/rwkv7-0.1B-world-F16.gguf (368 MB) from HuggingFace
+#   2. convert   GGUF -> build_real/{weights.bin,meta.cmake,vocab.cmake,...}
+#   3. lut       build_real/lut.cmake  (quantized activation tables)
+#   4. embedding build_real/embedding.bin (200 MB, baked token_embd_norm)
+#   5. tokenizer build_real/weights/tokenizer.cmake (TOK_<hex> -> id map)
+#
+# Then: ./llm "your prompt"
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+cd "$ROOT"
+
+FORCE=0
+PROMPT="The Eiffel Tower is in"
+for arg in "$@"; do
+    case "$arg" in
+        --force) FORCE=1 ;;
+        --prompt=*) PROMPT="${arg#--prompt=}" ;;
+        -h|--help)
+            sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+            echo
+            echo "Usage: ./setup [--force] [--prompt=\"...\"]"
+            exit 0 ;;
+        *) echo "unknown arg: $arg" >&2; exit 2 ;;
+    esac
+done
+
+GGUF_URL="https://huggingface.co/zhiyuan8/RWKV-v7-0.1B-World-v3-GGUF/resolve/main/rwkv7-0.1B-world-F16.gguf"
+GGUF="weights/rwkv7-0.1B-world-F16.gguf"
+BUILD="build_real"
+
+say() { printf '\033[1;36m[setup]\033[0m %s\n' "$*"; }
+
+# --- 1. download GGUF ------------------------------------------------------
+mkdir -p weights
+if [[ $FORCE -eq 1 || ! -s "$GGUF" ]]; then
+    say "downloading $GGUF (368 MB)..."
+    if command -v curl >/dev/null; then
+        curl -L --fail --progress-bar -o "$GGUF.part" "$GGUF_URL"
+    elif command -v wget >/dev/null; then
+        wget --show-progress -O "$GGUF.part" "$GGUF_URL"
+    else
+        echo "need curl or wget to download" >&2; exit 1
+    fi
+    mv "$GGUF.part" "$GGUF"
+else
+    say "GGUF present, skipping download"
+fi
+
+# --- 2. convert ------------------------------------------------------------
+if [[ $FORCE -eq 1 || ! -s "$BUILD/weights/weights.bin" || ! -s "$BUILD/weights/meta.cmake" ]]; then
+    say "converting GGUF -> $BUILD/ (quantize + emit meta/vocab/prompt)..."
+    python3 tools/convert.py convert "$GGUF" --output-dir "$BUILD" --prompt "$PROMPT"
+else
+    say "weights.bin + meta.cmake present, skipping convert"
+fi
+
+# --- 3. lut ----------------------------------------------------------------
+if [[ $FORCE -eq 1 || ! -s "$BUILD/lut.cmake" ]]; then
+    say "emitting $BUILD/lut.cmake..."
+    python3 tools/emit_lut.py "$BUILD"
+else
+    say "lut.cmake present, skipping"
+fi
+
+# --- 4. embedding ----------------------------------------------------------
+if [[ $FORCE -eq 1 || ! -s "$BUILD/embedding.bin" || ! -s "$BUILD/embedding.cmake" ]]; then
+    say "baking embedding (200 MB int32)..."
+    python3 tools/bake_embedding.py "$BUILD"
+else
+    say "embedding.bin present, skipping"
+fi
+
+# --- 5. tokenizer ----------------------------------------------------------
+if [[ $FORCE -eq 1 || ! -s "$BUILD/weights/tokenizer.cmake" ]]; then
+    say "baking tokenizer map..."
+    python3 tools/bake_tokenizer.py "$BUILD"
+else
+    say "tokenizer.cmake present, skipping"
+fi
+
+say "done. run: ./llm \"$PROMPT\""

@@ -1,0 +1,26 @@
+# Large model artifacts (re-downloaded / re-baked by ./setup)
+weights/*.gguf
+weights/*.pth
+
+# Baked + generated outputs
+build_real/
+logs/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Claude Code workspace state
+.claude/
+
+# Internal AI session mailbox
+agents/
+
+# OS junk
+.DS_Store
+Thumbs.db
+
+# Editor scratch
+*.swp
+*~
